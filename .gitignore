@@ -71,3 +71,15 @@ backend/jobs.db
 *.db-shm
 *.sqlite
 *.bak
+
+# --- Extra safety: private documents, keys, local Claude settings ---
+*.docx
+*.pdf
+*.pem
+*.key
+*.p12
+credentials*.json
+token*.json
+*.pre-sqlite-*.bak
+.claude/settings.local.json
+.claude/*.local.*
