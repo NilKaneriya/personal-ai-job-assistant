@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "lib": ["ES2023"], "types": ["node"], "jsx": "preserve" },
+  "include": ["app", "sourcing.ts", "pipeline.ts", "config.ts", "utils.ts", "db.ts", "types.ts", "scoring.ts"]
+}
