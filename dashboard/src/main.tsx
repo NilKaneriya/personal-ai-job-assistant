@@ -1,6 +1,7 @@
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { JobDetail, JobList, Overview } from "./pages1";
+import { OutreachPage } from "./pages3";
 import { CvPage, Emails, Settings, SystemStatus, Tracker } from "./pages2";
 import "./styles.css";
 
@@ -10,6 +11,7 @@ const NAV: [string, string][] = [
   ["#/saved", "Saved Jobs"],
   ["#/tracker", "Application Tracker"],
   ["#/cv", "CV and Documents"],
+  ["#/outreach", "Outreach"],
   ["#/emails", "Recruiter Emails"],
   ["#/settings", "Search Settings"],
   ["#/status", "System Status"],
@@ -38,6 +40,7 @@ function App() {
   else if (a === "discover") page = <JobList go={go} />;
   else if (a === "saved") page = <JobList savedOnly go={go} />;
   else if (a === "tracker") page = <Tracker go={go} />;
+  else if (a === "outreach") page = <OutreachPage go={go} />;
   else if (a === "emails") page = <Emails go={go} />;
   else if (a === "settings") page = <Settings />;
   else if (a === "status") page = <SystemStatus />;

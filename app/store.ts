@@ -707,6 +707,67 @@ export class Store {
     );
   }
 
+
+  // ---------- job contacts & outreach ----------
+  addJobContact(jobId: number, kind: "email" | "phone" | "url", value: string, note?: string) {
+    this.run("INSERT OR IGNORE INTO job_contacts (job_id, kind, value, note, origin, found_at) VALUES (?,?,?,?,'posting',?)", jobId, kind, value, note ?? null, now());
+  }
+  listJobContacts(jobId: number) {
+    return this.all("SELECT kind, value, note, found_at FROM job_contacts WHERE job_id = ? ORDER BY id", jobId).map((r) => ({
+      kind: r.kind as "email" | "phone" | "url",
+      value: r.value as string,
+      note: r.note as string | null,
+      foundAt: r.found_at as string,
+    }));
+  }
+  addOutreach(d: { jobId: number; channel: string; target?: string | null; subject?: string | null; body: string }) {
+    if (!this.get("SELECT 1 FROM jobs WHERE id = ?", d.jobId)) throw new NotFoundError("job");
+    const t = now();
+    return Number(
+      this.run(
+        "INSERT INTO outreach (job_id, channel, target, subject, body, status, created_at, updated_at) VALUES (?,?,?,?,?,'draft',?,?)",
+        d.jobId, d.channel, d.target ?? null, d.subject ?? null, d.body, t, t,
+      ).lastInsertRowid,
+    );
+  }
+  updateOutreach(id: number, p: { body?: string; subject?: string | null; target?: string | null; status?: "draft" | "contacted" | "replied" | "closed"; followUpDays?: number | null }) {
+    const cur = this.get("SELECT * FROM outreach WHERE id = ?", id);
+    if (!cur) throw new NotFoundError("outreach");
+    const t = now();
+    const contactedAt = p.status === "contacted" && !cur.contacted_at ? t : cur.contacted_at;
+    let followUp = cur.follow_up_at as string | null;
+    if (p.followUpDays !== undefined) followUp = p.followUpDays ? new Date(Date.now() + p.followUpDays * 864e5).toISOString() : null;
+    else if (p.status === "contacted" && !followUp) followUp = new Date(Date.now() + 7 * 864e5).toISOString();
+    if (p.status === "replied" || p.status === "closed") followUp = null;
+    this.run(
+      "UPDATE outreach SET body=?, subject=?, target=?, status=?, contacted_at=?, follow_up_at=?, updated_at=? WHERE id=?",
+      p.body ?? cur.body, p.subject !== undefined ? p.subject : cur.subject, p.target !== undefined ? p.target : cur.target,
+      p.status ?? cur.status, contactedAt, followUp, t, id,
+    );
+  }
+  listOutreach(jobId?: number) {
+    const rows = this.all(
+      `SELECT o.*, j.title, j.company FROM outreach o JOIN jobs j ON j.id = o.job_id ${jobId ? "WHERE o.job_id = ?" : ""} ORDER BY o.updated_at DESC`,
+      ...(jobId ? [jobId] : []),
+    );
+    const nowIso = now();
+    return rows.map((r) => ({
+      id: r.id as number,
+      jobId: r.job_id as number,
+      title: r.title as string,
+      company: r.company as string,
+      channel: r.channel as string,
+      target: r.target as string | null,
+      subject: r.subject as string | null,
+      body: r.body as string,
+      status: r.status as "draft" | "contacted" | "replied" | "closed",
+      contactedAt: r.contacted_at as string | null,
+      followUpAt: r.follow_up_at as string | null,
+      followUpDue: !!r.follow_up_at && (r.follow_up_at as string) <= nowIso && r.status === "contacted",
+      updatedAt: r.updated_at as string,
+    }));
+  }
+
   // ---------- search runs ----------
   startRun(criteria: unknown, sources: string[]): number {
     return Number(this.run("INSERT INTO search_runs (started_at, criteria_json, sources_json) VALUES (?,?,?)", now(), json(criteria), json(sources)).lastInsertRowid);

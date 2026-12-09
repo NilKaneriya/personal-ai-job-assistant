@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { get, patch, post, del, type Job, type MatchResult } from "./api";
+import { ContactsCard } from "./pages3";
 import { Card, Empty, ErrorBox, ExternalLink, fmtDate, SalaryBadge, ScorePill, useAsync, labelOf } from "./ui";
 
 // ---------------- Overview ----------------
@@ -377,6 +378,7 @@ export function JobDetail({ id, go }: { id: number; go: (h: string) => void }) {
           </Card>
         </div>
       </div>
+      <ContactsCard jobId={id} />
       <Card title="Description">
         {job.description ? <pre className="desc">{job.description}</pre> : <Empty>The source did not provide a description. Open the original posting.</Empty>}
       </Card>

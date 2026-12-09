@@ -228,6 +228,36 @@ CREATE TABLE legacy_imports (
 );
 `,
   },
+  {
+    version: 2,
+    name: "job contacts and outreach",
+    sql: `
+CREATE TABLE job_contacts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('email','phone','url')),
+  value TEXT NOT NULL,
+  note TEXT,
+  origin TEXT NOT NULL DEFAULT 'posting',
+  found_at TEXT NOT NULL,
+  UNIQUE (job_id, kind, value)
+);
+CREATE TABLE outreach (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+  channel TEXT NOT NULL CHECK (channel IN ('email','linkedin','whatsapp','other')),
+  target TEXT,
+  subject TEXT,
+  body TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','contacted','replied','closed')),
+  contacted_at TEXT,
+  follow_up_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX idx_outreach_job ON outreach(job_id);
+`,
+  },
 ];
 
 export const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

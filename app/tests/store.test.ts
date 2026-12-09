@@ -15,12 +15,12 @@ test("database creation applies migrations and persists across reopen", () => {
   const dir = tmp();
   const file = path.join(dir, "t.db");
   const s = new Store(file);
-  assert.equal(s.schemaVersion(), 1);
+  assert.equal(s.schemaVersion(), 2);
   s.upsertJob({ title: "Unity Developer", company: "Acme", location: "Dubai", source: "test" });
   s.close();
   const s2 = new Store(file);
   assert.equal(s2.listJobs().total, 1);
-  assert.equal(s2.schemaVersion(), 1);
+  assert.equal(s2.schemaVersion(), 2);
   s2.close();
 });
 
@@ -108,7 +108,7 @@ test("migration backs up an existing database before upgrading", () => {
   s.close();
   // simulate an older schema version by rolling the ledger back; reopening must not re-run or lose data
   const again = new Store(file);
-  assert.equal(again.schemaVersion(), 1);
+  assert.equal(again.schemaVersion(), 2);
   again.close();
   assert.equal(fs.readdirSync(dir).filter((f) => f.includes(".bak-")).length, 0); // up to date: no needless backup
 });

@@ -17,11 +17,13 @@ import {
   type RawCommunityJob,
 } from "../sourcing.js";
 import { defaultProfile } from "./defaults.js";
+import { extractAndStore } from "./contacts.js";
+import { fetchJooble, fetchJSearch, fetchLinkedIn } from "./portals.js";
 import { deterministicMatcher, hasTerm, type Matcher } from "./matching.js";
 import { rawToNewJob } from "./normalize.js";
 import type { Profile, Store } from "./store.js";
 
-export const SOURCE_NAMES = ["greenhouse", "lever", "ashby", "workday", "smartrecruiters", "remotive", "remoteok"] as const;
+export const SOURCE_NAMES = ["linkedin", "jooble", "jsearch", "greenhouse", "lever", "ashby", "workday", "smartrecruiters", "remotive", "remoteok"] as const;
 export type SourceName = (typeof SOURCE_NAMES)[number];
 
 export type SourceFetcher = () => Promise<RawCommunityJob[]>;
@@ -77,6 +79,9 @@ export function buildFetchers(profile: Profile): SourceMap {
   const lv = [...new Set([...globalState.cachedLeverSlugs, ...profile.companyBoards.lever])];
   const ab = [...new Set([...globalState.cachedAshbySlugs, ...profile.companyBoards.ashby])];
   return {
+    linkedin: () => fetchLinkedIn(profile),
+    jooble: () => fetchJooble(profile),
+    jsearch: () => fetchJSearch(profile),
     greenhouse: () => fetchGreenhouseJobs(gh, kw, roles, loc, true, 0),
     lever: () => fetchLeverJobs(lv, kw, roles, loc, true, 0),
     ashby: () => fetchAshbyJobs(ab, kw, roles, loc, true, 0),
@@ -148,6 +153,7 @@ export async function searchJobs(store: Store, opts: SearchOptions = {}): Promis
         if (created) summary.created++;
         else summary.duplicates++;
         scoreJob(store, id, profile, opts.matcher);
+        extractAndStore(store, id);
       }
     });
   }

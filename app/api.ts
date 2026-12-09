@@ -5,6 +5,7 @@
 import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
+import { buildDrafts, extractAndStore, manualLinks } from "./contacts.js";
 import { defaultProfile, SEED_JOBS } from "./defaults.js";
 import { rescoreAll, scoreJob, searchJobs, SOURCE_NAMES, type SearchOptions } from "./discovery.js";
 import { draftTailoredCv, finalizeTailored, MAX_CV_BYTES, renderAndStore, updateDraft, uploadCv, type TailoredContent } from "./cv.js";
@@ -267,6 +268,45 @@ export function createApi(deps: ApiDeps) {
     const b = await readJson(req);
     if (typeof b.body !== "string" || !b.body.trim()) throw new HttpError(400, "Draft body is required");
     return { id: store.addDraftMessage({ applicationId: int(params[0], "id"), subject: typeof b.subject === "string" ? b.subject.slice(0, 200) : undefined, body: b.body.slice(0, 10000) }), isDraft: true, sent: false };
+  });
+
+
+  // ----- contacts & outreach (drafts only; nothing is ever sent) -----
+  route("GET", "/api/jobs/:id/contacts", ({ params }) => {
+    const id = int(params[0], "id");
+    const job = store.getJob(id);
+    if (!job) throw new NotFoundError("job");
+    extractAndStore(store, id);
+    return {
+      contacts: store.listJobContacts(id),
+      links: manualLinks(job),
+      drafts: buildDrafts(job, store.getProfile(), store.getMatch(id)?.explanation ?? null),
+      outreach: store.listOutreach(id),
+      note: "Contacts are only those published in the posting. Links are for you to open manually. Nothing is sent by this app.",
+    };
+  });
+  route("POST", "/api/jobs/:id/outreach", async ({ req, params }) => {
+    const b = await readJson(req);
+    if (!["email", "linkedin", "whatsapp", "other"].includes(b.channel)) throw new HttpError(400, "Invalid channel");
+    if (typeof b.body !== "string" || !b.body.trim()) throw new HttpError(400, "Body is required");
+    const id = store.addOutreach({
+      jobId: int(params[0], "id"), channel: b.channel, body: b.body.slice(0, 5000),
+      subject: typeof b.subject === "string" ? b.subject.slice(0, 200) : null, target: typeof b.target === "string" ? b.target.slice(0, 200) : null,
+    });
+    return { id, status: "draft", sent: false };
+  });
+  route("GET", "/api/outreach", () => store.listOutreach());
+  route("PATCH", "/api/outreach/:id", async ({ req, params }) => {
+    const b = await readJson(req);
+    if (b.status !== undefined && !["draft", "contacted", "replied", "closed"].includes(b.status)) throw new HttpError(400, "Invalid status");
+    store.updateOutreach(int(params[0], "id"), {
+      body: typeof b.body === "string" ? b.body.slice(0, 5000) : undefined,
+      subject: b.subject === undefined ? undefined : String(b.subject ?? "").slice(0, 200) || null,
+      target: b.target === undefined ? undefined : String(b.target ?? "").slice(0, 200) || null,
+      status: b.status,
+      followUpDays: b.followUpDays === undefined ? undefined : Number(b.followUpDays) || null,
+    });
+    return { ok: true };
   });
 
   // ----- CV -----

@@ -8,6 +8,12 @@ import path from "node:path";
 import { createApi } from "./api.js";
 import { APP_ROOT, DEFAULT_DB_PATH, Store } from "./store.js";
 
+// Optional local secrets/keys (git-ignored .env): JOOBLE_API_KEY, RAPIDAPI_KEY
+try {
+  process.loadEnvFile(path.join(APP_ROOT, ".env"));
+} catch {
+  /* no .env file */
+}
 const port = Number(process.env.JOB_ASSISTANT_PORT ?? 8787);
 const store = new Store(DEFAULT_DB_PATH);
 const dist = path.join(APP_ROOT, "dashboard", "dist");
