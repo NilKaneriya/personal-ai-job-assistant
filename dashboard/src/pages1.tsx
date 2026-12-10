@@ -3,6 +3,93 @@ import { get, patch, post, del, type Job, type MatchResult } from "./api";
 import { ContactsCard } from "./pages3";
 import { Card, Empty, ErrorBox, ExternalLink, fmtDate, SalaryBadge, ScorePill, useAsync, labelOf } from "./ui";
 
+// ---------------- Tailor + Apply ----------------
+/** One-click: tailored CV on your original template, then open the application page in the signed-in app browser. */
+export function ApplyButtons({ job, onChange }: { job: Job; onChange: () => void }) {
+  const [busy, setBusy] = useState<"tailor" | "apply" | null>(null);
+  const [res, setRes] = useState<{ tailoredId: number; applicationId: number; downloadUrl: string; applyUrl: string | null } | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [template, setTemplate] = useState("original");
+  const tpls = useAsync(() => get<{ id: string; label: string }[]>("/api/cv/templates"));
+  async function prep(kind: "tailor" | "apply") {
+    setBusy(kind);
+    setMsg(null);
+    try {
+      const r = await post(`/api/jobs/${job.id}/apply-prep`, { final: kind === "apply", template });
+      setRes(r);
+      if (kind === "apply") {
+        if (!r.applyUrl) throw new Error("This job has no apply link. Open the original posting.");
+        await post("/api/browser/open", { url: r.applyUrl });
+        setMsg("Opened in your signed-in job browser. Upload the CV below, submit there, then come back and mark it applied.");
+      } else setMsg("Tailored CV ready on your original template.");
+      onChange();
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+  return (
+    <div className="row wrap">
+      <select value={template} onChange={(e) => setTemplate(e.target.value)} title="CV template">{tpls.data?.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}</select>
+      <button disabled={!!busy} onClick={() => prep("tailor")}>{busy === "tailor" ? "Tailoring…" : "Tailor CV"}</button>
+      <button className="primary" disabled={!!busy} onClick={() => prep("apply")}>{busy === "apply" ? "Preparing…" : "Apply"}</button>
+      {res && <a href={res.downloadUrl}>⬇ Tailored CV (.docx)</a>}
+      {res && <a href={`#/cv/${res.tailoredId}`}>Preview &amp; edit CV</a>}
+      {res && job.applicationStatus !== "applied_manually" && (
+        <button onClick={async () => { await patch(`/api/applications/${res.applicationId}`, { status: "applied_manually" }); setMsg("Marked as applied in the tracker."); onChange(); }}>
+          I submitted it — mark applied
+        </button>
+      )}
+      {msg && <span className="muted small">{msg}</span>}
+    </div>
+  );
+}
+
+// ---------------- Requirements not in your profile ----------------
+/** Lets the user add a missing requirement to their profile + CV, but only after confirming they genuinely have it. */
+function MissingSkills({ jobId, skills, onDone }: { jobId: number; skills: string[]; onDone: (msg: string) => void }) {
+  const [sel, setSel] = useState<string[]>([]);
+  const [ok, setOk] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  if (!skills.length) return <span className="muted">None identified</span>;
+  const toggle = (s: string) => setSel((x) => (x.includes(s) ? x.filter((y) => y !== s) : [...x, s]));
+  async function add() {
+    setBusy(true);
+    setErr(null);
+    try {
+      const r = await post(`/api/jobs/${jobId}/skills`, { skills: sel, confirm: true });
+      setSel([]);
+      setOk(false);
+      onDone(`Added ${r.added.join(", ")} to your profile and re-scored ${r.rescored} job(s).${r.tailoredId ? " A new tailored CV draft includes them — open it from Tailored CV below." : " Use Tailor CV to include them in a CV."}`);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div>
+      <p className="muted small">Do you actually have any of these? Tick the ones you do and they will be added to your profile and to the tailored CV&#39;s skills.</p>
+      <div className="row wrap">
+        {skills.map((s) => (
+          <label key={s} className={`pill ${sel.includes(s) ? "good" : "low"}`} style={{ cursor: "pointer" }}>
+            <input type="checkbox" checked={sel.includes(s)} onChange={() => toggle(s)} /> {s}
+          </label>
+        ))}
+      </div>
+      {sel.length > 0 && (
+        <>
+          <label className="small"><input type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} /> I confirm I genuinely have hands-on experience with: <strong>{sel.join(", ")}</strong>. Employers may ask about it in interviews.</label>
+          <div><button className="primary" disabled={!ok || busy} onClick={add}>{busy ? "Adding…" : "Add to my profile & CV"}</button></div>
+        </>
+      )}
+      <ErrorBox error={err} />
+    </div>
+  );
+}
+
 // ---------------- Overview ----------------
 export function Overview({ go }: { go: (h: string) => void }) {
   const ov = useAsync(() => get("/api/overview"));
@@ -258,6 +345,7 @@ export function JobList({ savedOnly, go }: { savedOnly?: boolean; go: (h: string
               <button onClick={() => toggleSave(j)}>{j.saved ? "★ Saved" : "☆ Save"}</button>
               <button onClick={() => track(j)} disabled={!!j.applicationStatus}>{j.applicationStatus ? "In tracker" : "Add to tracker"}</button>
               <ExternalLink href={j.applyUrl ?? j.sourceUrl}>Open posting ↗</ExternalLink>
+              <ApplyButtons job={j} onChange={list.reload} />
             </div>
           </article>
         ))}
@@ -307,6 +395,7 @@ export function JobDetail({ id, go }: { id: number; go: (h: string) => void }) {
           <ExternalLink href={job.applyUrl ?? job.sourceUrl}>Open original posting ↗</ExternalLink>
         </div>
       </div>
+      <ApplyButtons job={{ ...job, applicationStatus: application?.status ?? null }} onChange={d.reload} />
       {msg && <div className="alert info">{msg}</div>}
       {job.isSeed && <div className="alert warn">This is clearly labelled development seed data.</div>}
 
@@ -325,7 +414,7 @@ export function JobDetail({ id, go }: { id: number; go: (h: string) => void }) {
               <h4>Skills found in the posting that match your profile</h4>
               <div className="row wrap">{m.matchedSkills.length ? m.matchedSkills.map((s) => <span key={s} className="pill good">{s}</span>) : <span className="muted">None identified</span>}</div>
               <h4>Requirements not found in your profile</h4>
-              <div className="row wrap">{m.missingSkills.length ? m.missingSkills.map((s) => <span key={s} className="pill low">{s}</span>) : <span className="muted">None identified</span>}</div>
+              <MissingSkills jobId={id} skills={m.missingSkills} onDone={(msg) => { setMsg(msg); d.reload(); }} />
               {m.uncertain.length > 0 && (<><h4>Uncertain</h4><ul className="small">{m.uncertain.map((u) => <li key={u}>{u}</li>)}</ul></>)}
               <p className="muted small">{m.disclaimer} Matcher: {m.matcher}.</p>
             </>

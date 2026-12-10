@@ -83,6 +83,9 @@ export interface TailoredContent {
   highlightedSkills: string[];
   sections: { heading: string; lines: CvLine[] }[];
   notes: string[];
+  headline?: string;
+  originalHeadline?: string;
+  template?: "original" | "modern" | "classic" | "compact";
 }
 export interface Tailored {
   id: number;

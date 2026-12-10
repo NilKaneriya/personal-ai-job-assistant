@@ -5,10 +5,11 @@
 import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
+import { browserStatus, openInProfile, setSignedIn } from "./browser.js";
 import { buildDrafts, extractAndStore, manualLinks } from "./contacts.js";
 import { defaultProfile, SEED_JOBS } from "./defaults.js";
 import { rescoreAll, scoreJob, searchJobs, SOURCE_NAMES, type SearchOptions } from "./discovery.js";
-import { draftTailoredCv, finalizeTailored, MAX_CV_BYTES, renderAndStore, updateDraft, uploadCv, type TailoredContent } from "./cv.js";
+import { CV_TEMPLATES, cvFileName, draftTailoredCv, finalizeTailored, isTemplateId, MAX_CV_BYTES, previewHtml, renderAndStore, updateDraft, uploadCv, type TailoredContent } from "./cv.js";
 import { checkGmail, gmailFileStatus, GmailError, liveFetcher, syncEmails, type GmailFetcher } from "./gmail.js";
 import { importLegacyJobs, verifyLegacyImport } from "./legacy.js";
 import { APPLICATION_STATUSES, STATUS_LABELS, type ApplicationStatus } from "./schema.js";
@@ -331,6 +332,78 @@ export function createApi(deps: ApiDeps) {
     const b = await readJson(req);
     return draftTailoredCv(store, int(params[0], "id"), int(b.cvId, "cvId"));
   });
+  // One click: tailored CV (reuses the latest for this job) rendered on the original template, job tracked, apply link returned.
+  // The app never submits anything: the user finishes the application on the employer/job-board site.
+  route("POST", "/api/jobs/:id/apply-prep", async ({ req, params }) => {
+    const b = await readJson(req);
+    const jobId = int(params[0], "id");
+    const job = store.getJob(jobId);
+    if (!job) throw new NotFoundError("job");
+    const cvs = store.listCvs() as { id: number; isTestData: boolean }[];
+    const cvId = b.cvId ? int(b.cvId, "cvId") : (cvs.find((c) => !c.isTestData) ?? cvs[0])?.id;
+    if (!cvId) throw new HttpError(400, "Upload your original CV first (CV and Documents).");
+    const existing = store.listTailoredCvs(jobId) as { id: number; status: string; content: TailoredContent }[];
+    const cur = existing[0];
+    // A finalized CV is immutable: choosing a different template then makes a new version instead of being ignored.
+    const needsNew = !!cur && cur.status === "final" && isTemplateId(b.template) && (cur.content.template ?? "original") !== b.template;
+    const tailoredId = cur && !b.regenerate && !needsNew ? cur.id : draftTailoredCv(store, jobId, cvId).id;
+    if (isTemplateId(b.template)) {
+      const cur = store.getTailoredCv(tailoredId)!;
+      if (cur.status === "draft") store.updateTailoredCv(tailoredId, { content: { ...cur.content, template: b.template } });
+    }
+    if (b.final) await finalizeTailored(store, tailoredId); // Apply: no DRAFT banner, truthfulness guard still enforced
+    else await renderAndStore(store, tailoredId);
+    const applicationId = store.trackJob(jobId, "shortlisted").id; // no-op if already tracked
+    return { tailoredId, applicationId, downloadUrl: `/api/tailored/${tailoredId}/download`, applyUrl: job.applyUrl ?? job.sourceUrl ?? null };
+  });
+  // ----- persistent portal sign-in (dedicated browser profile; no passwords stored) -----
+  route("GET", "/api/browser", () => browserStatus());
+  route("POST", "/api/browser/open", async ({ req }) => {
+    const b = await readJson(req);
+    return openInProfile({ url: typeof b.url === "string" ? b.url : undefined, portal: typeof b.portal === "string" ? b.portal : undefined });
+  });
+  route("POST", "/api/browser/signed-in", async ({ req }) => {
+    const b = await readJson(req);
+    setSignedIn(String(b.portal), b.signedIn !== false);
+    return browserStatus();
+  });
+  // Add skills the posting asks for that are missing from the profile/CV. Only on explicit confirmation that the user
+  // genuinely has them: they go into the profile skills + the skills list of a fresh draft. No work-history is invented.
+  route("POST", "/api/jobs/:id/skills", async ({ req, params }) => {
+    const b = await readJson(req);
+    const jobId = int(params[0], "id");
+    if (!store.getJob(jobId)) throw new NotFoundError("job");
+    if (b.confirm !== true) throw new HttpError(400, "Confirm that you genuinely have these skills before adding them.");
+    const add = strList(b.skills, "skills", 30).map((s) => s.trim().slice(0, 40)).filter(Boolean);
+    if (!add.length) throw new HttpError(400, "Select at least one skill");
+    const prof = profileOrDefault();
+    const have = new Set(prof.skills.map((s) => s.toLowerCase()));
+    const skills = [...prof.skills, ...add.filter((s) => !have.has(s.toLowerCase()))];
+    const { updatedAt: _u, ...rest } = prof as Profile & { updatedAt?: string };
+    store.saveProfile({ ...rest, skills });
+    const rescored = rescoreAll(store);
+    // Refresh this job's tailored CV (new draft version) so the added skills appear, keeping the chosen template.
+    const prev = (store.listTailoredCvs(jobId) as { id: number; baseCvId: number; content: TailoredContent }[])[0];
+    let tailoredId: number | null = null;
+    if (prev) {
+      tailoredId = draftTailoredCv(store, jobId, prev.baseCvId).id;
+      const cur = store.getTailoredCv(tailoredId)!;
+      if (prev.content.template) store.updateTailoredCv(tailoredId, { content: { ...cur.content, template: prev.content.template } });
+    }
+    return { skills, added: add, rescored, tailoredId };
+  });
+  route("GET", "/api/cv/templates", () => CV_TEMPLATES);
+  // Live HTML preview of the exact DOCX. Optional body {content} previews unsaved editor changes without saving them.
+  route("POST", "/api/tailored/:id/preview", async ({ req, params }) => {
+    const id = int(params[0], "id");
+    const t = store.getTailoredCv(id);
+    if (!t) throw new NotFoundError("tailored cv");
+    const b = await readJson(req);
+    const content = (b.content && Array.isArray((b.content as TailoredContent).sections) ? b.content : t.content) as TailoredContent;
+    if (content.template !== undefined && !isTemplateId(content.template)) throw new HttpError(400, "Unknown CV template");
+    const cv = store.getCv(t.baseCvId)!;
+    return { html: await previewHtml(content, t.status, cv), template: content.template ?? "original", fileName: cvFileName(content, store.getProfile()?.fullName) };
+  });
   route("GET", "/api/tailored", ({ url }) => store.listTailoredCvs(url.searchParams.get("jobId") ? int(url.searchParams.get("jobId"), "jobId") : undefined));
   route("GET", "/api/tailored/:id", ({ params }) => {
     const t = store.getTailoredCv(int(params[0], "id"));
@@ -421,7 +494,7 @@ export function createApi(deps: ApiDeps) {
           const data = fs.readFileSync(t.docxPath);
           res.writeHead(200, {
             "Content-Type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            "Content-Disposition": `attachment; filename="cv-job${t.jobId}-v${t.version}-${t.status}.docx"`,
+            "Content-Disposition": `attachment; filename="${cvFileName(t.content, store.getProfile()?.fullName)}"`,
             "Content-Length": data.length,
           });
           return res.end(data);
