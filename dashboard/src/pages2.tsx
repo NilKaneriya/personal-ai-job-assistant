@@ -180,6 +180,16 @@ function TailoredEditor({ id, onChange }: { id: number; onChange: () => void }) 
   const [err, setErr] = useState<string | null>(null);
   const [rendered, setRendered] = useState(false);
   useEffect(() => { if (t.data) { setC(structuredClone(t.data.content)); setRendered(!!t.data.docxPath); } }, [t.data]);
+  const tpls = useAsync(() => get<{ id: string; label: string; description: string }[]>("/api/cv/templates"));
+  const [pv, setPv] = useState<{ html: string; fileName: string; template: string } | null>(null);
+  const [pvErr, setPvErr] = useState<string | null>(null);
+  useEffect(() => {
+    if (!c) return;
+    const h = setTimeout(() => {
+      post(`/api/tailored/${id}/preview`, { content: c }).then((r) => { setPv(r); setPvErr(null); }, (e) => setPvErr(e instanceof Error ? e.message : String(e)));
+    }, 400);
+    return () => clearTimeout(h);
+  }, [c, id]);
 
   if (t.error) return <ErrorBox error={t.error} />;
   if (!t.data || !c) return <p>Loading…</p>;
@@ -202,7 +212,9 @@ function TailoredEditor({ id, onChange }: { id: number; onChange: () => void }) 
   };
   const save = () => put(`/api/tailored/${id}`, { content: c });
 
+  const tpl = c.template ?? "original";
   return (
+    <div className="cvlayout">
     <Card title={`Tailored CV — ${c.targetJob.title} @ ${c.targetJob.company} (v${t.data.version})`} actions={<span className={`pill ${final ? "good" : "warn"}`}>{final ? "FINAL" : "DRAFT"}</span>}>
       {c.isTestData && <div className="alert warn">Built from synthetic test data.</div>}
       <ErrorBox error={err} />
@@ -210,7 +222,14 @@ function TailoredEditor({ id, onChange }: { id: number; onChange: () => void }) 
       <ul className="small">{c.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>
       <p className="muted small">Only wording and emphasis can change. Adding a skill that is not in your original CV or profile is blocked. Review every line before using it.</p>
       <fieldset disabled={final}>
+        <label>Template
+          <select value={tpl} onChange={(e) => setC({ ...c, template: e.target.value as TailoredContent["template"] })}>
+            {tpls.data?.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
+          </select>
+          <span className="muted small">{tpls.data?.find((x) => x.id === tpl)?.description}</span>
+        </label>
         <label>Name<input value={c.name} onChange={(e) => setC({ ...c, name: e.target.value })} /></label>
+        {c.headline !== undefined && <label>Headline (line under your name; your CV had "{c.originalHeadline}")<input value={c.headline} onChange={(e) => setC({ ...c, headline: e.target.value })} /></label>}
         <label>Contact lines<textarea rows={2} value={c.contact.join("\n")} onChange={(e) => setC({ ...c, contact: e.target.value.split("\n") })} /></label>
         <label>Proposed summary (generated from your profile — edit or clear)<textarea rows={2} value={lines(c.summary)} onChange={(e) => setC({ ...c, summary: toLines(e.target.value, c.summary) })} /></label>
         <label>Highlighted skills (comma separated; must exist in your CV/profile)<input value={c.highlightedSkills.join(", ")} onChange={(e) => setC({ ...c, highlightedSkills: e.target.value.split(",").map((s) => s.trim()).filter(Boolean) })} /></label>
@@ -225,12 +244,31 @@ function TailoredEditor({ id, onChange }: { id: number; onChange: () => void }) 
         <button className="primary" onClick={() => wrap(async () => { if (!final) await save(); await post(`/api/tailored/${id}/render`); setRendered(true); return "DOCX generated."; })}>
           {final ? "Regenerate DOCX" : "Save and generate DOCX"}
         </button>
-        {rendered && <a className="btn" href={`/api/tailored/${id}/download`}>Download DOCX</a>}
+        {rendered && <a className="btn" href={`/api/tailored/${id}/download`}>Download {pv?.fileName ?? "DOCX"}</a>}
         {!final && <button onClick={() => { if (confirm("Finalize this version? It can no longer be edited (you can create a new version).")) wrap(async () => { await save(); await post(`/api/tailored/${id}/finalize`); setRendered(true); return "Finalized."; }); }}>Mark as final</button>}
       </div>
     </Card>
+    <Card title="Live preview" actions={<span className="muted small">{pv?.fileName}</span>}>
+      <ErrorBox error={pvErr} />
+      {!pv && !pvErr && <p className="muted">Building preview…</p>}
+      {pv && <iframe className="cvpreview" title="CV preview" sandbox="" srcDoc={`<!doctype html><meta charset="utf-8"><style>${PREVIEW_CSS}</style><body class="tpl-${pv.template}"><div class="paper">${pv.html}</div></body>`} />}
+      <p className="muted small">Preview is generated from the exact DOCX that will be downloaded. It updates as you edit; fonts in Word may differ slightly.</p>
+    </Card>
+    </div>
   );
 }
+
+const PREVIEW_CSS = `
+body{margin:0;background:#e9ecf1;padding:16px;font-family:Calibri,Arial,sans-serif;color:#111}
+.paper{background:#fff;max-width:794px;min-height:1000px;margin:0 auto;padding:44px 52px;box-shadow:0 1px 6px rgba(0,0,0,.25);font-size:13px;line-height:1.4}
+.paper p{margin:0 0 4px}.paper img{max-width:100%}
+.paper h1{font-size:28px;margin:0 0 4px}.paper h2{font-size:14px;margin:18px 0 6px;text-transform:uppercase;letter-spacing:.04em}
+.paper table{border-collapse:collapse;width:100%}.paper td{vertical-align:top;padding:2px 6px}
+.tpl-modern .paper h1,.tpl-modern .paper h2{color:#1f4e79}.tpl-modern .paper h2{border-bottom:1.5px solid #1f4e79;padding-bottom:2px}
+.tpl-classic .paper{font-family:"Times New Roman",serif;font-size:14px}.tpl-classic .paper h1{text-align:center;font-size:26px}.tpl-classic .paper h2{border-bottom:1px solid #000;padding-bottom:2px}
+.tpl-classic .paper p:nth-of-type(-n+3){text-align:center}
+.tpl-compact .paper{font-family:Arial,sans-serif;font-size:12px}.tpl-compact .paper h1{font-size:20px}.tpl-compact .paper h2{font-size:12px}
+`;
 
 // ---------------- Emails ----------------
 export function Emails({ go }: { go: (h: string) => void }) {
@@ -289,6 +327,33 @@ export function Emails({ go }: { go: (h: string) => void }) {
 const lines = (a: string[]) => a.join("\n");
 const parse = (s: string) => s.split(/[\n,]/).map((x) => x.trim()).filter(Boolean);
 
+function PortalSignIn() {
+  const st = useAsync(() => get<{ browser: string | null; profileDir: string; portals: { key: string; label: string; signedInAt: string | null }[] }>("/api/browser"));
+  const [msg, setMsg] = useState<string | null>(null);
+  const run = async (fn: () => Promise<unknown>) => { try { await fn(); st.reload(); } catch (e) { setMsg(e instanceof Error ? e.message : String(e)); } };
+  return (
+    <Card title="Job portal sign-in (one time)">
+      <p className="muted small">
+        Sign in once in the app's own browser window; the session is kept in a local profile, so Apply never asks you to sign in again.
+        No password is stored or read by this app, and nothing is ever submitted for you.
+      </p>
+      {!st.data?.browser && st.data && <div className="alert warn">Chrome/Edge not found. Set JOB_ASSISTANT_BROWSER in .env.</div>}
+      {msg && <div className="alert info">{msg}</div>}
+      <ul className="plain">
+        {st.data?.portals.map((p) => (
+          <li key={p.key} className="between">
+            <span>{p.label} {p.signedInAt ? <span className="pill good">signed in {new Date(p.signedInAt).toLocaleDateString()}</span> : <span className="pill muted">not signed in</span>}</span>
+            <span className="row">
+              <button onClick={() => run(() => post("/api/browser/open", { portal: p.key }))}>{p.signedInAt ? "Open" : "Sign in"}</button>
+              <button onClick={() => run(() => post("/api/browser/signed-in", { portal: p.key, signedIn: !p.signedInAt }))}>{p.signedInAt ? "Sign out mark" : "I'm signed in"}</button>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
 export function Settings() {
   const pr = useAsync(() => get<{ profile: Profile; saved: boolean }>("/api/profile"));
   const [p, setP] = useState<Profile | null>(null);
@@ -318,6 +383,7 @@ export function Settings() {
       {!pr.data?.saved && <div className="alert info">Showing defaults from your brief. Save to store them in the database.</div>}
       <ErrorBox error={err} />
       {msg && <div className="alert info">{msg}</div>}
+      <PortalSignIn />
       <div className="grid two">
         <Card title="Profile">
           <label>Name<input value={p.fullName ?? ""} onChange={(e) => set("fullName", e.target.value)} /></label>

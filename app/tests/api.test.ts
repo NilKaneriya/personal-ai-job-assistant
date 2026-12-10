@@ -181,6 +181,29 @@ test("CV: upload validation, tailored draft, truthfulness guard, DOCX render, fi
   assert.equal((await call("POST", `/api/jobs/${jobId}/tailor`, { cvId })).body.version, 2); // new version, v1 kept
 });
 
+test("Missing requirements can be added only after confirmation, then appear in the tailored CV", async () => {
+  await call("POST", "/api/seed");
+  const { jobs } = (await call("GET", "/api/jobs?q=AI%20Application")).body;
+  const job = jobs[0];
+  const cvId = (await call("GET", "/api/cv")).body[0].id;
+  await call("POST", `/api/jobs/${job.id}/tailor`, { cvId }); // existing tailored CV so a refreshed draft is produced
+  const before = (await call("GET", `/api/jobs/${job.id}`)).body.match.explanation.missingSkills as string[];
+  assert.ok(before.includes("python"), "seed AI job should list python as missing");
+
+  assert.equal((await call("POST", `/api/jobs/${job.id}/skills`, { skills: ["python"] })).status, 400); // no confirmation
+  const ok = await call("POST", `/api/jobs/${job.id}/skills`, { skills: ["python"], confirm: true });
+  assert.equal(ok.status, 200);
+  assert.ok(ok.body.skills.includes("python"));
+  const after = (await call("GET", `/api/jobs/${job.id}`)).body.match.explanation;
+  assert.ok(!after.missingSkills.includes("python"));
+  const t = (await call("GET", `/api/tailored/${ok.body.tailoredId}`)).body;
+  assert.ok(t.content.highlightedSkills.includes("python"));
+  assert.ok(t.content.sections.some((s: any) => s.lines.some((l: any) => /Additional: .*python/.test(l.text))));
+  const put = await call("PUT", `/api/tailored/${ok.body.tailoredId}`, { content: t.content });
+  assert.equal(put.status, 200, JSON.stringify(put.body)); // guard accepts it
+  await call("DELETE", "/api/seed");
+});
+
 test("Gmail: classification, sender parsing, matching, sync idempotence, auth errors", async () => {
   assert.equal(classifyEmail("Interview invitation", ""), "interview_invitation");
   assert.equal(classifyEmail("Thank you for applying", "we have received"), "application_acknowledgment");
